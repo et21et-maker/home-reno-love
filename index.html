@@ -69,6 +69,14 @@
   .num-block .label{font-size:12px;color:var(--ink-soft);margin-bottom:4px;}
   .num-block .num{font-family:'IBM Plex Mono',monospace;font-size:26px;}
   .num-block.spent .num{color:var(--wood);}
+  .num-block .sub{font-size:11px;color:var(--ink-soft);margin-top:6px;}
+  .num-block .sub b{font-family:'IBM Plex Mono',monospace;font-weight:500;color:var(--ink);margin-left:6px;}
+  .edit-row td{padding:6px 4px;background:rgba(70,88,106,0.06);}
+  .edit-row input,.edit-row select{
+    width:100%;min-width:80px;font-family:'Work Sans',sans-serif;font-size:13px;
+    padding:5px 6px;border:1px solid var(--line-strong);background:#fff;
+  }
+  .edit-row .btn{padding:6px 12px;font-size:13px;}
 
   .dim-line{position:relative;height:20px;margin-top:4px;}
   .dim-track{position:absolute;top:9px;left:0;right:0;height:1px;background:var(--line-strong);}
@@ -216,6 +224,7 @@
       <div class="num-block">
         <div class="label">總預算</div>
         <div class="num" id="totalPlanned">NT$ 0</div>
+        <div class="sub">其他花費（預算外）<b id="totalExtra">NT$ 0</b></div>
       </div>
       <div class="num-block spent">
         <div class="label">已花費</div>
@@ -285,12 +294,14 @@
       </div>
       <button class="btn" onclick="addExpense()">新增紀錄</button>
     </div>
+    <div style="overflow-x:auto;">
     <table>
       <thead>
         <tr><th>日期</th><th>空間</th><th>品項</th><th>金額</th><th>付款人</th><th>店家</th><th></th></tr>
       </thead>
       <tbody id="expenseRows"></tbody>
     </table>
+    </div>
     <div class="empty" id="expenseEmpty" style="display:none;">目前還沒有記帳紀錄</div>
   </section>
 
@@ -340,6 +351,8 @@
   let currentWishType = '家具';
   let editingCatId = null;
   let editingWishId = null;
+  let editingExpId = null;
+  const EXTRA = '__extra__';
   const WISH_TYPES = ['家具','家電','其他'];
 
   const byId = id => document.getElementById(id);
@@ -359,14 +372,14 @@
     console.error(action, error);
     let hint = '';
     if(error && error.code === '23514') hint = '（資料庫的欄位限制不允許這個值，通常是還沒執行最新的 SQL）';
-    else if(error && error.code === '42703') hint = '（資料庫缺少新欄位，請先執行最新的 SQL）';
+    else if(error && (error.code === '42703' || error.code === 'PGRST204')) hint = '（資料庫缺少新欄位，請先執行最新的 SQL）';
     showError(action + '失敗：' + (error && error.message ? error.message : '未知錯誤') + hint);
   }
 
   // DB row -> 前端物件
   const mapCat = r => ({id:r.id, name:r.name, planned:Number(r.planned_amount), sortOrder:r.sort_order || 0, createdBy:r.created_by});
   const mapExp = r => ({id:r.id, categoryId:r.category_id || '', item:r.item, amount:Number(r.amount),
-    date:r.spent_date, payer:r.payer || '', store:r.store || '', createdBy:r.created_by});
+    date:r.spent_date, payer:r.payer || '', store:r.store || '', isExtra:!!r.is_extra, createdBy:r.created_by});
   const mapWish = r => ({id:r.id, type:r.type, name:r.name, room:r.room || '',
     price:r.estimated_price == null ? null : Number(r.estimated_price),
     link:r.link || '', status:r.status, proposedBy:r.proposed_by || '', linkedExpenseId:r.linked_expense_id, selected:!!r.selected});
@@ -495,8 +508,10 @@
   function renderCategoryOptions(){
     const sel = byId('expCat');
     const prevCat = sel.value;
-    sel.innerHTML = categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('') || '<option value="">請先新增空間</option>';
-    if(categories.some(c=>c.id===prevCat)) sel.value = prevCat;
+    sel.innerHTML = (categories.length ? '' : '<option value="">請先新增空間</option>')
+      + categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')
+      + `<option value="${EXTRA}">其他花費（預算外）</option>`;
+    if(categories.some(c=>c.id===prevCat) || prevCat===EXTRA) sel.value = prevCat;
     const wr = byId('wRoom');
     const prev = wr.value;
     wr.innerHTML = '<option value="">未指定空間</option>' + categories.map(c=>`<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
@@ -505,17 +520,20 @@
 
   // ---- expenses ----
   async function addExpense(){
-    const categoryId = byId('expCat').value;
+    const catVal = byId('expCat').value;
     const item = byId('expItem').value.trim();
     const amount = parseFloat(byId('expAmount').value);
-    if(!categoryId || !item || !amount || amount<=0) return;
+    if(!catVal || !item || !amount || amount<=0) return;
+    const isExtra = catVal === EXTRA;
     const payer = byId('expPayer').value || null;
-    const { data, error } = await db.from('reno_expenses').insert({
-      category_id: categoryId, item, amount,
+    const row = {
+      category_id: isExtra ? null : catVal, item, amount,
       spent_date: today(),
       payer, store: byId('expStore').value.trim() || null,
       created_by: payer
-    }).select().single();
+    };
+    if(isExtra) row.is_extra = true;
+    const { data, error } = await db.from('reno_expenses').insert(row).select().single();
     if(error){ return fail('新增記帳', error); }
     expenses.push(mapExp(data));
     byId('expItem').value=''; byId('expAmount').value=''; byId('expStore').value='';
@@ -530,19 +548,72 @@
     renderAll();
   }
 
+  function startEditExpense(id){ editingExpId = id; renderExpenses(); }
+  function cancelEditExpense(){ editingExpId = null; renderExpenses(); }
+
+  async function saveExpense(id){
+    const e = expenses.find(e=>e.id===id);
+    if(!e) return;
+    const item = byId('editExpItem').value.trim();
+    const amount = parseFloat(byId('editExpAmount').value);
+    if(!item || !amount || amount<=0) return;
+    const date = byId('editExpDate').value || e.date;
+    const catVal = byId('editExpCat').value;
+    const isExtra = catVal === EXTRA;
+    const categoryId = (isExtra || !catVal) ? '' : catVal;
+    const payer = byId('editExpPayer').value;
+    const store = byId('editExpStore').value.trim();
+    const patch = {
+      spent_date: date, category_id: categoryId || null, item, amount,
+      payer: payer || null, store: store || null
+    };
+    if(isExtra || e.isExtra) patch.is_extra = isExtra;
+    const { error } = await db.from('reno_expenses').update(patch).eq('id', id);
+    if(error){ return fail('儲存記帳', error); }
+    // 由願望清單列入預算的記帳，名稱與金額一併同步回願望清單
+    const lw = wishlist.find(w=>w.linkedExpenseId===id);
+    if(lw && (lw.name!==item || lw.price!==amount)){
+      const r = await db.from('reno_wishlist_items').update({ name:item, estimated_price:amount }).eq('id', lw.id);
+      if(r.error){ fail('同步願望清單', r.error); }
+      else { lw.name = item; lw.price = amount; }
+    }
+    Object.assign(e, { date, categoryId, item, amount, payer, store, isExtra });
+    editingExpId = null;
+    renderAll();
+  }
+
   function renderExpenses(){
     const rows = byId('expenseRows');
     byId('expenseEmpty').style.display = expenses.length===0 ? 'block' : 'none';
     rows.innerHTML = expenses.slice().reverse().map(e=>{
+      if(e.id === editingExpId){
+        const catSel = e.isExtra ? EXTRA : e.categoryId;
+        const catOpts = '<option value="">未分類</option>'
+          + categories.map(c=>`<option value="${c.id}" ${catSel===c.id?'selected':''}>${esc(c.name)}</option>`).join('')
+          + `<option value="${EXTRA}" ${catSel===EXTRA?'selected':''}>其他花費（預算外）</option>`;
+        return `<tr class="edit-row">
+          <td><input id="editExpDate" type="date" value="${esc(e.date)}"></td>
+          <td><select id="editExpCat">${catOpts}</select></td>
+          <td><input id="editExpItem" value="${esc(e.item)}"></td>
+          <td><input id="editExpAmount" type="number" value="${e.amount}"></td>
+          <td><select id="editExpPayer">
+            <option value="" ${!e.payer?'selected':''}>未填</option>
+            <option value="nini" ${e.payer==='nini'?'selected':''}>Nini</option>
+            <option value="boyfriend" ${e.payer==='boyfriend'?'selected':''}>比比</option></select></td>
+          <td><input id="editExpStore" value="${esc(e.store)}"></td>
+          <td style="white-space:nowrap;"><button class="btn" onclick="saveExpense('${e.id}')">儲存</button>
+            <button class="btn btn-ghost" onclick="cancelEditExpense()">取消</button></td>
+        </tr>`;
+      }
       const cat = categories.find(c=>c.id===e.categoryId);
       return `<tr>
         <td>${esc(e.date)}</td>
-        <td>${cat ? esc(cat.name) : '—'}</td>
+        <td>${e.isExtra ? '<span class="tag">其他花費</span>' : (cat ? esc(cat.name) : '—')}</td>
         <td>${esc(e.item)}</td>
         <td class="amount">${fmt(e.amount)}</td>
         <td><span class="tag">${whoLabel(e.payer)}</span></td>
         <td>${esc(e.store) || '—'}</td>
-        <td><button class="del" onclick="deleteExpense('${e.id}')">刪除</button></td>
+        <td style="white-space:nowrap;"><button class="del" onclick="startEditExpense('${e.id}')">編輯</button> · <button class="del" onclick="deleteExpense('${e.id}')">刪除</button></td>
       </tr>`;
     }).join('');
   }
@@ -736,7 +807,9 @@
   // ---- overview ----
   function renderOverview(){
     const totalPlanned = categories.reduce((s,c)=>s+c.planned,0);
-    const totalSpent = expenses.reduce((s,e)=>s+e.amount,0);
+    const totalSpent = expenses.filter(e=>!e.isExtra).reduce((s,e)=>s+e.amount,0);
+    const totalExtra = expenses.filter(e=>e.isExtra).reduce((s,e)=>s+e.amount,0);
+    byId('totalExtra').textContent = fmt(totalExtra);
     byId('totalPlanned').textContent = fmt(totalPlanned);
     byId('totalSpent').textContent = fmt(totalSpent);
     byId('totalRemain').textContent = fmt(Math.max(0,totalPlanned-totalSpent));
@@ -754,7 +827,7 @@
 
   // 回到分頁時重新讀取，看到對方剛記的內容
   document.addEventListener('visibilitychange', ()=>{
-    if(document.visibilityState === 'visible' && !editingCatId && !editingWishId) loadAll();
+    if(document.visibilityState === 'visible' && !editingCatId && !editingWishId && !editingExpId) loadAll();
   });
 
   renderAll();

@@ -142,12 +142,23 @@
   .del:disabled{opacity:.3;cursor:default;}
   .del:disabled:hover{color:var(--ink-soft);}
 
-  .wishlist-toggle{display:flex;gap:8px;margin-bottom:18px;}
-  .wishlist-toggle button{
-    font-family:'Work Sans',sans-serif;font-size:13px;padding:7px 14px;
-    background:var(--paper);border:1px solid var(--line-strong);color:var(--ink-soft);cursor:pointer;
+  .wishlist-toggle{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:18px;}
+  .type-tab{
+    font-family:'Work Sans',sans-serif;text-align:left;cursor:pointer;
+    background:var(--paper);border:1px solid var(--line-strong);color:var(--ink);padding:12px 14px;
   }
-  .wishlist-toggle button.active{background:var(--ink);color:var(--paper);border-color:var(--ink);}
+  .type-tab:hover{border-color:var(--ink);}
+  .type-tab.active{background:var(--ink);color:var(--paper);border-color:var(--ink);}
+  .type-tab .tt-name{font-family:'Fraunces',serif;font-size:17px;margin-bottom:8px;}
+  .type-tab .tt-row{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:11px;color:var(--ink-soft);margin-top:3px;}
+  .type-tab .tt-row b{font-family:'IBM Plex Mono',monospace;font-weight:500;font-size:12px;color:var(--ink);}
+  .type-tab.active .tt-row{color:#CFC8B8;}
+  .type-tab.active .tt-row b{color:var(--paper);}
+  .link-btn{
+    font-size:11px;color:var(--blue);border:1px solid var(--line-strong);
+    padding:1px 6px;text-decoration:none;white-space:nowrap;margin-left:6px;
+  }
+  .link-btn:hover{border-color:var(--blue);}
 
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px;}
   .item-card{background:var(--paper);border:1px solid var(--line-strong);padding:14px;}
@@ -176,6 +187,8 @@
     .wrap{padding:28px 16px 60px;}
     .overview-nums{gap:24px;}
     .add-row{flex-direction:column;align-items:stretch;}
+    .type-tab{padding:10px 8px;}
+    .type-tab .tt-row{flex-direction:column;gap:0;margin-top:5px;}
     .field input, .field select{min-width:0;width:100%;}
   }
 </style>
@@ -234,7 +247,7 @@
       </div>
       <div class="field">
         <label for="catBy">新增人</label>
-        <select id="catBy"><option value="nini">Nini</option><option value="boyfriend">男友</option></select>
+        <select id="catBy"><option value="nini">Nini</option><option value="boyfriend">比比</option></select>
       </div>
       <button class="btn" onclick="addCategory()">新增空間</button>
     </div>
@@ -258,7 +271,7 @@
       </div>
       <div class="field">
         <label for="expPayer">付款人（選填）</label>
-        <select id="expPayer"><option value="">未填</option><option value="nini">Nini</option><option value="boyfriend">男友</option></select>
+        <select id="expPayer"><option value="">未填</option><option value="nini">Nini</option><option value="boyfriend">比比</option></select>
       </div>
       <div class="field">
         <label for="expStore">店家/平台</label>
@@ -277,10 +290,7 @@
 
   <!-- 願望清單 -->
   <section class="panel" id="panel-wishlist">
-    <div class="wishlist-toggle">
-      <button class="wtype active" data-type="家具" onclick="setWishType('家具')">家具</button>
-      <button class="wtype" data-type="家電" onclick="setWishType('家電')">家電</button>
-    </div>
+    <div class="wishlist-toggle" id="wishToggle"></div>
     <div class="add-row">
       <div class="field">
         <label for="wName">名稱</label>
@@ -300,7 +310,7 @@
       </div>
       <div class="field">
         <label for="wBy">提議人</label>
-        <select id="wBy"><option value="nini">Nini</option><option value="boyfriend">男友</option></select>
+        <select id="wBy"><option value="nini">Nini</option><option value="boyfriend">比比</option></select>
       </div>
       <button class="btn" onclick="addWishItem()">加入清單</button>
     </div>
@@ -323,10 +333,12 @@
   let wishlist = [];
   let currentWishType = '家具';
   let editingCatId = null;
+  let editingWishId = null;
+  const WISH_TYPES = ['家具','家電','其他'];
 
   const byId = id => document.getElementById(id);
   const fmt = n => 'NT$ ' + Math.round(n).toLocaleString('en-US');
-  const whoLabel = w => w === 'boyfriend' ? '男友' : (w === 'nini' ? 'Nini' : '—');
+  const whoLabel = w => w === 'boyfriend' ? '比比' : (w === 'nini' ? 'Nini' : '—');
   const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const safeUrl = u => /^https?:\/\//i.test(u) ? u : '';
   const today = () => new Date().toLocaleDateString('sv-SE');
@@ -529,7 +541,6 @@
   // ---- wishlist ----
   function setWishType(type){
     currentWishType = type;
-    document.querySelectorAll('.wtype').forEach(b=>b.classList.toggle('active', b.dataset.type===type));
     renderWishlist();
   }
 
@@ -594,7 +605,57 @@
     }
   }
 
+  function renderWishToggle(){
+    byId('wishToggle').innerHTML = WISH_TYPES.map(t=>{
+      const its = wishlist.filter(w=>w.type===t);
+      const want = its.filter(w=>w.status==='想要').reduce((s,w)=>s+(w.price||0),0);
+      const bought = its.filter(w=>w.status!=='想要').reduce((s,w)=>s+(w.price||0),0);
+      return `<button class="type-tab ${t===currentWishType?'active':''}" onclick="setWishType('${t}')">
+        <div class="tt-name">${t}</div>
+        <div class="tt-row"><span>預想金額</span><b>${fmt(want)}</b></div>
+        <div class="tt-row"><span>購買金額</span><b>${fmt(bought)}</b></div>
+      </button>`;
+    }).join('');
+  }
+
+  function startEditWish(id){ editingWishId = id; renderWishlist(); }
+  function cancelEditWish(){ editingWishId = null; renderWishlist(); }
+
+  async function saveWishItem(id){
+    const w = wishlist.find(w=>w.id===id);
+    if(!w) return;
+    const name = byId('editWName').value.trim();
+    if(!name) return;
+    const type = byId('editWType').value;
+    const room = byId('editWRoom').value;
+    const price = parseFloat(byId('editWPrice').value) || null;
+    const link = byId('editWLink').value.trim();
+    const by = byId('editWBy').value;
+    const { error } = await db.from('reno_wishlist_items').update({
+      type, name, room: room || null, estimated_price: price,
+      link: link || null, proposed_by: by
+    }).eq('id', id);
+    if(error){ return fail('儲存項目', error); }
+    // 已列入預算的項目，一併同步對應的記帳紀錄
+    if(w.linkedExpenseId){
+      const cat = categories.find(c=>c.name===room);
+      const r = await db.from('reno_expenses').update({
+        item: name, amount: price || 0, category_id: cat ? cat.id : null
+      }).eq('id', w.linkedExpenseId);
+      if(r.error){ fail('同步記帳紀錄', r.error); }
+      else {
+        const e = expenses.find(e=>e.id===w.linkedExpenseId);
+        if(e){ e.item = name; e.amount = price || 0; e.categoryId = cat ? cat.id : ''; }
+      }
+    }
+    Object.assign(w, { type, name, room, price, link, proposedBy: by });
+    currentWishType = type;
+    editingWishId = null;
+    renderAll();
+  }
+
   function renderWishlist(){
+    renderWishToggle();
     const items = wishlist.filter(w=>w.type===currentWishType);
     const grid = byId('wishGrid');
     const empty = byId('wishEmpty');
@@ -605,20 +666,35 @@
       return;
     }
     empty.style.display='none';
+    const statusOpts = w => ['想要','列入預算','已下單','已到貨'].map(s=>`<option value="${s}" ${w.status===s?'selected':''}>${s}</option>`).join('');
     const card = w=>`
       <div class="item-card">
-        <div class="thumb">${safeUrl(w.link) ? `<a href="${esc(safeUrl(w.link))}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">查看連結 ↗</a>` : '尚無圖片/連結'}</div>
         <div class="item-name">${esc(w.name)}</div>
-        <div class="item-meta">提議人：${whoLabel(w.proposedBy)}</div>
+        <div class="item-meta">提議人：${whoLabel(w.proposedBy)}${safeUrl(w.link) ? `<a class="link-btn" href="${esc(safeUrl(w.link))}" target="_blank" rel="noopener">連結 ↗</a>` : ''}</div>
         <div class="item-price">${w.price ? fmt(w.price) : '未填價格'}</div>
         <div class="status-row">
-          <select class="status-select" onchange="updateWishStatus('${w.id}', this.value)">
-            ${['想要','列入預算','已下單','已到貨'].map(s=>`<option value="${s}" ${w.status===s?'selected':''}>${s}</option>`).join('')}
-          </select>
-          <button class="del" onclick="deleteWishItem('${w.id}')">刪除</button>
+          <select class="status-select" onchange="updateWishStatus('${w.id}', this.value)">${statusOpts(w)}</select>
+          <span><button class="del" onclick="startEditWish('${w.id}')">編輯</button> · <button class="del" onclick="deleteWishItem('${w.id}')">刪除</button></span>
         </div>
       </div>
     `;
+    const editCard = w=>{
+      const rooms = categories.map(c=>c.name);
+      if(w.room && !rooms.includes(w.room)) rooms.push(w.room);
+      const who = [['nini','Nini'],['boyfriend','比比']];
+      return `<div class="item-card">
+        <div class="field" style="margin-bottom:8px"><label for="editWName">名稱</label><input id="editWName" style="width:100%" value="${esc(w.name)}"></div>
+        <div class="field" style="margin-bottom:8px"><label for="editWType">類型</label>
+          <select id="editWType" style="width:100%">${WISH_TYPES.map(t=>`<option value="${t}" ${w.type===t?'selected':''}>${t}</option>`).join('')}</select></div>
+        <div class="field" style="margin-bottom:8px"><label for="editWRoom">適用空間</label>
+          <select id="editWRoom" style="width:100%"><option value="">未指定空間</option>${rooms.map(r=>`<option value="${esc(r)}" ${w.room===r?'selected':''}>${esc(r)}</option>`).join('')}</select></div>
+        <div class="field" style="margin-bottom:8px"><label for="editWPrice">預估價格</label><input id="editWPrice" type="number" style="width:100%" value="${w.price ?? ''}"></div>
+        <div class="field" style="margin-bottom:8px"><label for="editWLink">連結</label><input id="editWLink" style="width:100%" value="${esc(w.link)}"></div>
+        <div class="field" style="margin-bottom:10px"><label for="editWBy">提議人</label>
+          <select id="editWBy" style="width:100%">${who.map(([v,l])=>`<option value="${v}" ${w.proposedBy===v?'selected':''}>${l}</option>`).join('')}</select></div>
+        <div style="display:flex;gap:8px;"><button class="btn" onclick="saveWishItem('${w.id}')">儲存</button><button class="btn btn-ghost" onclick="cancelEditWish()">取消</button></div>
+      </div>`;
+    };
     const order = categories.map(c=>c.name);
     items.forEach(w=>{ const r = w.room || ''; if(r && !order.includes(r)) order.push(r); });
     order.push('');
@@ -627,7 +703,7 @@
       if(group.length===0) return '';
       return `<div class="room-group">
         <h3 class="room-group-title">${esc(r) || '未指定空間'} <span>${group.length} 項</span></h3>
-        <div class="grid">${group.map(card).join('')}</div>
+        <div class="grid">${group.map(w=>w.id===editingWishId ? editCard(w) : card(w)).join('')}</div>
       </div>`;
     }).join('');
   }
@@ -653,7 +729,7 @@
 
   // 回到分頁時重新讀取，看到對方剛記的內容
   document.addEventListener('visibilitychange', ()=>{
-    if(document.visibilityState === 'visible' && !editingCatId) loadAll();
+    if(document.visibilityState === 'visible' && !editingCatId && !editingWishId) loadAll();
   });
 
   renderAll();

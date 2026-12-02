@@ -154,6 +154,12 @@
   .type-tab .tt-row b{font-family:'IBM Plex Mono',monospace;font-weight:500;font-size:12px;color:var(--ink);}
   .type-tab.active .tt-row{color:#CFC8B8;}
   .type-tab.active .tt-row b{color:var(--paper);}
+  .type-tab .tt-sub{font-size:10px;color:var(--ink-soft);margin-top:2px;text-align:right;}
+  .type-tab.active .tt-sub{color:#CFC8B8;}
+  .item-price-row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;}
+  .item-price-row .item-price{margin:0;}
+  .pick{font-size:12px;color:var(--ink-soft);display:flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap;}
+  .pick input{accent-color:var(--blue);margin:0;cursor:pointer;}
   .link-btn{
     font-size:11px;color:var(--blue);border:1px solid var(--line-strong);
     padding:1px 6px;text-decoration:none;white-space:nowrap;margin-left:6px;
@@ -196,7 +202,7 @@
 <body>
 <div class="wrap">
 
-  <div id="banner" style="display:none;margin-bottom:18px;padding:10px 14px;border:1px solid var(--danger);color:var(--danger);background:var(--paper);font-size:14px;"></div>
+  <div id="banner" style="display:none;position:sticky;top:8px;z-index:20;margin-bottom:18px;padding:10px 14px;border:1px solid var(--danger);color:var(--danger);background:var(--paper);font-size:14px;"></div>
 
   <header>
     <p class="brand">裝修紀事</p>
@@ -351,7 +357,10 @@
   function clearError(){ byId('banner').style.display = 'none'; }
   function fail(action, error){
     console.error(action, error);
-    showError(action + '失敗：' + (error && error.message ? error.message : '未知錯誤'));
+    let hint = '';
+    if(error && error.code === '23514') hint = '（資料庫的欄位限制不允許這個值，通常是還沒執行最新的 SQL）';
+    else if(error && error.code === '42703') hint = '（資料庫缺少新欄位，請先執行最新的 SQL）';
+    showError(action + '失敗：' + (error && error.message ? error.message : '未知錯誤') + hint);
   }
 
   // DB row -> 前端物件
@@ -360,7 +369,7 @@
     date:r.spent_date, payer:r.payer || '', store:r.store || '', createdBy:r.created_by});
   const mapWish = r => ({id:r.id, type:r.type, name:r.name, room:r.room || '',
     price:r.estimated_price == null ? null : Number(r.estimated_price),
-    link:r.link || '', status:r.status, proposedBy:r.proposed_by || '', linkedExpenseId:r.linked_expense_id});
+    link:r.link || '', status:r.status, proposedBy:r.proposed_by || '', linkedExpenseId:r.linked_expense_id, selected:!!r.selected});
 
   async function loadAll(){
     const [c, e, w] = await Promise.all([
@@ -608,14 +617,27 @@
   function renderWishToggle(){
     byId('wishToggle').innerHTML = WISH_TYPES.map(t=>{
       const its = wishlist.filter(w=>w.type===t);
-      const want = its.filter(w=>w.status==='想要').reduce((s,w)=>s+(w.price||0),0);
+      const wantItems = its.filter(w=>w.status==='想要');
+      const picked = wantItems.filter(w=>w.selected);
+      const want = picked.reduce((s,w)=>s+(w.price||0),0);
       const bought = its.filter(w=>w.status!=='想要').reduce((s,w)=>s+(w.price||0),0);
       return `<button class="type-tab ${t===currentWishType?'active':''}" onclick="setWishType('${t}')">
         <div class="tt-name">${t}</div>
         <div class="tt-row"><span>預想金額</span><b>${fmt(want)}</b></div>
+        <div class="tt-sub">勾選 ${picked.length} / ${wantItems.length} 項</div>
         <div class="tt-row"><span>購買金額</span><b>${fmt(bought)}</b></div>
       </button>`;
     }).join('');
+  }
+
+  async function toggleSelected(id, val){
+    const w = wishlist.find(w=>w.id===id);
+    if(!w) return;
+    const prev = w.selected;
+    w.selected = val;
+    renderWishToggle();
+    const { error } = await db.from('reno_wishlist_items').update({ selected: val }).eq('id', id);
+    if(error){ w.selected = prev; fail('勾選', error); renderWishlist(); }
   }
 
   function startEditWish(id){ editingWishId = id; renderWishlist(); }
@@ -671,7 +693,10 @@
       <div class="item-card">
         <div class="item-name">${esc(w.name)}</div>
         <div class="item-meta">提議人：${whoLabel(w.proposedBy)}${safeUrl(w.link) ? `<a class="link-btn" href="${esc(safeUrl(w.link))}" target="_blank" rel="noopener">連結 ↗</a>` : ''}</div>
-        <div class="item-price">${w.price ? fmt(w.price) : '未填價格'}</div>
+        <div class="item-price-row">
+          <span class="item-price">${w.price ? fmt(w.price) : '未填價格'}</span>
+          ${w.status==='想要' ? `<label class="pick"><input type="checkbox" ${w.selected?'checked':''} onchange="toggleSelected('${w.id}', this.checked)"> 納入預想</label>` : ''}
+        </div>
         <div class="status-row">
           <select class="status-select" onchange="updateWishStatus('${w.id}', this.value)">${statusOpts(w)}</select>
           <span><button class="del" onclick="startEditWish('${w.id}')">編輯</button> · <button class="del" onclick="deleteWishItem('${w.id}')">刪除</button></span>
